@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -34,15 +34,35 @@ def _tariff_code(product: str, region: str) -> str:
     return f"E-1R-{product}-{region.upper()}"
 
 
+#: An open-ended rate (``valid_to: null``) still has to compare as a window.
+_FOREVER = datetime(9999, 12, 31, tzinfo=UTC)
+_ALWAYS = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def parse_unit_rates(payload: dict[str, Any]) -> list[TariffRate]:
-    """Turn a ``standard-unit-rates`` response into sorted :class:`TariffRate`s."""
+    """Turn a ``standard-unit-rates`` response into sorted :class:`TariffRate`s.
+
+    Two shapes in the wild beyond Agile's tidy half-hours, both of which used to
+    break this:
+
+    * A variable tariff publishes one open-ended rate with ``valid_to: null``,
+      meaning "until further notice".
+    * Products quote separate prices per ``payment_method``. Where both appear,
+      direct debit is the basis every comparison is quoted on, and picking
+      whichever happened to be first would silently misprice the tariff.
+    """
+    rows = list(payload.get("results", []))
+    if any(r.get("payment_method") == "DIRECT_DEBIT" for r in rows):
+        rows = [r for r in rows if r.get("payment_method") in (None, "DIRECT_DEBIT")]
+
     rates = [
         TariffRate(
-            valid_from=dtparser.isoparse(r["valid_from"]),
-            valid_to=dtparser.isoparse(r["valid_to"]),
+            valid_from=dtparser.isoparse(r["valid_from"]) if r.get("valid_from") else _ALWAYS,
+            valid_to=dtparser.isoparse(r["valid_to"]) if r.get("valid_to") else _FOREVER,
             price_p=float(r["value_inc_vat"]),
         )
-        for r in payload.get("results", [])
+        for r in rows
+        if r.get("value_inc_vat") is not None
     ]
     rates.sort(key=lambda r: r.valid_from)
     return rates
@@ -82,6 +102,92 @@ async def fetch_agile_rates(
             next_params = None
         collected.sort(key=lambda r: r.valid_from)
         return collected
+    finally:
+        if owns_client:
+            await client.aclose()
+
+
+@dataclass(frozen=True, slots=True)
+class Product:
+    code: str
+    display_name: str
+    is_variable: bool
+    is_tracker: bool
+
+
+def parse_products(payload: dict[str, Any]) -> list[Product]:
+    """Import tariffs a domestic customer could actually switch to.
+
+    Business and prepayment products are filtered out rather than shown and
+    explained: a comparison offering a tariff the reader cannot buy is worse than
+    a shorter list.
+    """
+    out: list[Product] = []
+    for r in payload.get("results", []):
+        if r.get("direction") != "IMPORT" or r.get("is_business") or r.get("is_prepay"):
+            continue
+        code = r.get("code")
+        if not code:
+            continue
+        out.append(
+            Product(
+                code=str(code),
+                display_name=str(r.get("display_name") or r.get("full_name") or code),
+                is_variable=bool(r.get("is_variable")),
+                is_tracker=bool(r.get("is_tracker")),
+            )
+        )
+    return out
+
+
+async def fetch_products(
+    *, client: httpx.AsyncClient | None = None, max_pages: int = 5
+) -> list[Product]:
+    """The public product catalogue. No key, no account."""
+    owns_client = client is None
+    client = client or httpx.AsyncClient(timeout=30.0)
+    try:
+        collected: list[Product] = []
+        next_url: str | None = f"{API_ROOT}/products/"
+        pages = 0
+        while next_url and pages < max_pages:
+            resp = await client.get(next_url)
+            resp.raise_for_status()
+            payload = resp.json()
+            collected.extend(parse_products(payload))
+            next_url = payload.get("next")
+            pages += 1
+        return collected
+    finally:
+        if owns_client:
+            await client.aclose()
+
+
+async def fetch_standing_charge(
+    region: str,
+    *,
+    product: str,
+    client: httpx.AsyncClient | None = None,
+) -> float | None:
+    """Current daily standing charge in pence, incl. VAT.
+
+    Comparing unit rates alone is how you talk someone onto a cheaper-looking
+    tariff that costs them more: standing charges differ by tens of pence a day
+    between products, which is pounds a month before a single kWh moves.
+    """
+    code = _tariff_code(product, region)
+    url = f"{API_ROOT}/products/{product}/electricity-tariffs/{code}/standing-charges/"
+    owns_client = client is None
+    client = client or httpx.AsyncClient(timeout=30.0)
+    try:
+        resp = await client.get(url, params={"page_size": "1"})
+        resp.raise_for_status()
+        results = resp.json().get("results", [])
+        if not results:
+            return None
+        return float(results[0]["value_inc_vat"])
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        return None
     finally:
         if owns_client:
             await client.aclose()
