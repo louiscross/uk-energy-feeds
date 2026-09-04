@@ -76,6 +76,16 @@ class CampaignEvent:
     kind: str  # "power_up" | "power_down"
 
 
+@dataclass(frozen=True, slots=True)
+class EventsResult:
+    events: list[CampaignEvent]
+    #: Which POWER_DOWN_SLUGS candidate answered without error — the API confirms
+    #: a slug is right (or wrong) regardless of whether any session happens to be
+    #: scheduled right now. ``None`` means every candidate was rejected: the caller
+    #: should surface that rather than let the feature stay silently inert.
+    power_down_slug: str | None
+
+
 async def _post(
     client: httpx.AsyncClient,
     query: str,
@@ -153,7 +163,7 @@ async def fetch_events(
     *,
     account_number: str | None = None,
     client: httpx.AsyncClient | None = None,
-) -> list[CampaignEvent]:
+) -> EventsResult:
     """Every upcoming Power Up and Power Down window for this account.
 
     ``mpan`` doubles as the supply-point identifier the API wants. The account
@@ -169,7 +179,10 @@ async def fetch_events(
             token, account, mpan, POWER_UP_SLUG, "power_up", client=client
         )
 
-        # Only one Power Down slug can be right; stop at the first that answers.
+        # Only one Power Down slug can be right; stop at the first that answers
+        # *without an error* — an empty-but-successful response still confirms the
+        # slug, since a session simply may not be scheduled right now.
+        power_down_slug: str | None = None
         for slug in POWER_DOWN_SLUGS:
             try:
                 found = await _events_for_slug(
@@ -177,12 +190,12 @@ async def fetch_events(
                 )
             except (OctopusEventsError, httpx.HTTPError):
                 continue
-            if found:
-                log.info("octopus power-down campaign slug %r returned %d", slug, len(found))
-                events.extend(found)
-                break
+            power_down_slug = slug
+            log.info("octopus power-down campaign slug %r confirmed (%d events)", slug, len(found))
+            events.extend(found)
+            break
 
-        return events
+        return EventsResult(events=events, power_down_slug=power_down_slug)
     finally:
         if owns_client:
             await client.aclose()
