@@ -19,7 +19,12 @@ import httpx
 from dateutil import parser as dtparser
 
 API_ROOT = "https://api.octopus.energy/v1"
-DEFAULT_AGILE_PRODUCT = "AGILE-24-04-03"
+# The Agile version open to new customers. 24-04-03 closed on 01 Oct 2024;
+# it still serves rates, identical to this one for now (checked 12 Sep 2026,
+# region G), but a house that never connects Octopus should be priced on the
+# one it could actually be on. A system with its own product code stored
+# (every Octopus connection writes one) never reads this.
+DEFAULT_AGILE_PRODUCT = "AGILE-24-10-01"
 DEFAULT_OUTGOING_PRODUCT = "AGILE-OUTGOING-19-05-13"
 
 
