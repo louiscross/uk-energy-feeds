@@ -144,7 +144,7 @@ def parse_account(payload: dict[str, Any], *, now: datetime | None = None) -> Ac
     ]
     pool = current or props
     if not pool:
-        raise OctopusAccountError("the account has no properties")
+        raise OctopusAccountError("Octopus lists no home on this account")
     prop = max(pool, key=lambda p: _dt(p.get("moved_in_at")) or datetime.min.replace(tzinfo=UTC))
 
     import_point = export_point = None
@@ -207,10 +207,15 @@ async def fetch_account(
         if resp.status_code == 404:
             raise OctopusAuthError(f"Octopus has no account {number}")
         if resp.status_code >= 400:
-            raise OctopusAccountError(f"reading the account failed (HTTP {resp.status_code})")
+            raise OctopusAccountError(
+                f"Octopus couldn't be read just now (HTTP {resp.status_code}): try again in a "
+                "few minutes"
+            )
         return parse_account(resp.json())
     except httpx.HTTPError as exc:
-        raise OctopusAccountError(f"couldn't reach Octopus ({type(exc).__name__})") from exc
+        raise OctopusAccountError(
+            f"couldn't reach Octopus ({type(exc).__name__}): try again in a few minutes"
+        ) from exc
     finally:
         if owns:
             await client.aclose()

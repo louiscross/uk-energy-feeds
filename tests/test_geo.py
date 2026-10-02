@@ -49,7 +49,7 @@ async def test_a_postcode_gives_the_location_and_the_octopus_region() -> None:
 
 async def test_an_unknown_postcode_is_an_error_never_a_default_location() -> None:
     client = _client({"https://api.postcodes.io/": httpx.Response(404, json={"status": 404})})
-    with pytest.raises(PostcodeError, match="not found"):
+    with pytest.raises(PostcodeError, match="postcode wasn't found"):
         await lookup_postcode("ZZ1 1ZZ", client=client)
 
 
