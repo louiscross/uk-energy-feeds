@@ -76,9 +76,11 @@ async def lookup_postcode(raw: str, *, client: httpx.AsyncClient | None = None) 
     try:
         resp = await client.get(f"{POSTCODES_API}/{postcode.replace(' ', '')}")
         if resp.status_code == 404:
-            raise PostcodeError("postcode not found")
+            raise PostcodeError("that postcode wasn't found: check it and try again")
         if resp.status_code >= 400:
-            raise PostcodeError(f"postcode lookup failed (HTTP {resp.status_code})")
+            raise PostcodeError(
+                f"the postcode lookup failed (HTTP {resp.status_code}): try again in a moment"
+            )
         result = (resp.json() or {}).get("result") or {}
         lat, lon = result.get("latitude"), result.get("longitude")
         if lat is None or lon is None:
@@ -101,7 +103,7 @@ async def lookup_postcode(raw: str, *, client: httpx.AsyncClient | None = None) 
             octopus_region_name=REGION_NAMES.get(region) if region else None,
         )
     except httpx.HTTPError as exc:
-        raise PostcodeError("couldn't reach the postcode lookup — try again") from exc
+        raise PostcodeError("couldn't reach the postcode lookup: try again in a moment") from exc
     finally:
         if owns:
             await client.aclose()
