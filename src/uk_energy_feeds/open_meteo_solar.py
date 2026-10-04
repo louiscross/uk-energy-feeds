@@ -40,6 +40,8 @@ from typing import Any
 
 import httpx
 
+from solarclub.ingest.geo import coarse
+
 API = "https://ensemble-api.open-meteo.com/v1/ensemble"
 MODEL = "ecmwf_ifs025"
 SOURCE = "open-meteo-ecmwf-ens"
@@ -180,11 +182,12 @@ async def fetch_ensemble(
     try:
         per_array = []
         for a in arrays:
+            lat, lon = coarse(a.lat, a.lon)
             resp = await client.get(
                 API,
                 params={
-                    "latitude": a.lat,
-                    "longitude": a.lon,
+                    "latitude": lat,
+                    "longitude": lon,
                     "hourly": VARIABLE,
                     "tilt": a.tilt_deg,
                     "azimuth": a.azimuth_deg,

@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from solarclub.ingest.geo import coarse
+
 API_URL = "https://api.open-meteo.com/v1/forecast"
 
 HOURLY_FIELDS = (
@@ -116,6 +118,7 @@ async def fetch_weather(
     forecast_days: int = 3,
     client: httpx.AsyncClient | None = None,
 ) -> tuple[list[WeatherPoint], list[WeatherDay]]:
+    lat, lon = coarse(lat, lon)
     params = {
         "latitude": f"{lat}",
         "longitude": f"{lon}",

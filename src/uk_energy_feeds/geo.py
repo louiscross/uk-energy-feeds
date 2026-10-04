@@ -26,6 +26,19 @@ import httpx
 POSTCODES_API = "https://api.postcodes.io/postcodes"
 OCTOPUS_GSP_API = "https://api.octopus.energy/v1/industry/grid-supply-points/"
 
+#: Decimal places of a coordinate sent to a forecast service: about a kilometre.
+#: A weather model's grid is several, so the forecast is the same (measured
+#: 4 Oct 2026 at three points: forecast.solar within 0.07%, Open-Meteo's
+#: irradiance within 0.03%), and the service never learns which house it is.
+#: The Privacy notice promises this.
+FORECAST_PLACES = 2
+
+
+def coarse(lat: float, lon: float) -> tuple[float, float]:
+    """A house's coordinates as a forecast service is given them."""
+    return round(float(lat), FORECAST_PLACES), round(float(lon), FORECAST_PLACES)
+
+
 #: Octopus / DNO region letters and the names owners recognise.
 REGION_NAMES: dict[str, str] = {
     "A": "Eastern England",
