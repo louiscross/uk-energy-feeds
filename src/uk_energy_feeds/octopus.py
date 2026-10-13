@@ -10,10 +10,12 @@ supplies the right one per install.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 from dateutil import parser as dtparser
@@ -105,11 +107,92 @@ async def fetch_agile_rates(
             collected.extend(parse_unit_rates(payload))
             next_url = payload.get("next")
             next_params = None
+        if not collected:
+            collected = await _day_night_rates(client, product, code, period_from, period_to)
         collected.sort(key=lambda r: r.valid_from)
         return collected
     finally:
         if owns_client:
             await client.aclose()
+
+
+_UK = ZoneInfo("Europe/London")
+_HALF_HOUR = timedelta(minutes=30)
+#: The cheap hours as a product's own description gives them: "a super low
+#: electricity rate between 23:30 - 05:30 every night" (Intelligent Octopus Go).
+#: A hyphen, an en dash or an em dash between the two times.
+_DASHES = "-" + chr(0x2013) + chr(0x2014)
+_WINDOW = re.compile(r"\b(\d{1,2}):(\d{2})\s*(?:[" + _DASHES + r"]|to)\s*(\d{1,2}):(\d{2})\b")
+
+
+def off_peak_window(description: str) -> tuple[int, int] | None:
+    """The off-peak window a product's description states, as minutes after
+    midnight UK time (start, end), or None if it states none."""
+    found = _WINDOW.search(description or "")
+    if found is None:
+        return None
+    h1, m1, h2, m2 = (int(g) for g in found.groups())
+    if not (h1 < 24 and h2 < 24 and m1 < 60 and m2 < 60) or (h1, m1) == (h2, m2):
+        return None
+    return h1 * 60 + m1, h2 * 60 + m2
+
+
+def day_night_slots(
+    period_from: datetime,
+    period_to: datetime,
+    window: tuple[int, int],
+    day: Sequence[TariffRate],
+    night: Sequence[TariffRate],
+) -> list[TariffRate]:
+    """Half-hourly rates from a day rate and a night rate: the night rate in
+    the window (UK time, which may run past midnight), the day rate outside it.
+    A half hour neither rate covers is left out, never guessed."""
+    start, end = window
+    slot = period_from.astimezone(UTC).replace(second=0, microsecond=0)
+    slot -= timedelta(minutes=slot.minute % 30)
+    out: list[TariffRate] = []
+    while slot < period_to:
+        local = slot.astimezone(_UK)
+        minute = local.hour * 60 + local.minute
+        cheap = start <= minute < end if start < end else (minute >= start or minute < end)
+        rate = rates_covering(night if cheap else day, slot)
+        if rate is not None:
+            out.append(TariffRate(slot, slot + _HALF_HOUR, rate.price_p))
+        slot += _HALF_HOUR
+    return out
+
+
+async def _day_night_rates(
+    client: httpx.AsyncClient,
+    product: str,
+    code: str,
+    period_from: datetime,
+    period_to: datetime,
+) -> list[TariffRate]:
+    """A one-register product that publishes no half-hourly rates: since 1 Oct
+    2026, Intelligent Octopus Go (``IOG-SMB-FIX-12M-26-10-01``) has only a day
+    rate and a night rate, and its cheap hours only in its description (#373).
+    Priced half hour by half hour from those, or not at all."""
+    base = f"{API_ROOT}/products/{product}"
+    try:
+        info = await client.get(f"{base}/")
+        info.raise_for_status()
+        window = off_peak_window(str(info.json().get("description") or ""))
+        if window is None:
+            return []
+        rates: dict[str, list[TariffRate]] = {}
+        for which in ("day", "night"):
+            resp = await client.get(
+                f"{base}/electricity-tariffs/{code}/{which}-unit-rates/",
+                params={"page_size": "100"},
+            )
+            resp.raise_for_status()
+            rates[which] = parse_unit_rates(resp.json())
+    except (httpx.HTTPError, ValueError):
+        return []
+    if not rates["day"] or not rates["night"]:
+        return []
+    return day_night_slots(period_from, period_to, window, rates["day"], rates["night"])
 
 
 @dataclass(frozen=True, slots=True)
