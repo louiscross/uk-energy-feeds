@@ -68,10 +68,22 @@ def parse_tariff_code(code: str | None) -> TariffCode | None:
 
 
 @dataclass(frozen=True, slots=True)
+class Agreement:
+    """One tariff agreement on a meter point, from the day it began to the day
+    it ended (``None``: open-ended, the one in force)."""
+
+    tariff: TariffCode
+    valid_from: datetime
+    valid_to: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class MeterPoint:
     mpan: str
     serials: tuple[str, ...]
     tariff: TariffCode | None
+    #: Every agreement the account lists, oldest first (#352 item 10).
+    agreements: tuple[Agreement, ...] = ()
 
     @property
     def serial(self) -> str | None:
@@ -121,6 +133,24 @@ def _current_tariff(agreements: list[dict[str, Any]], now: datetime) -> TariffCo
     return parse_tariff_code(pick[1]) if pick else None
 
 
+def _agreements(raw: list[dict[str, Any]]) -> tuple[Agreement, ...]:
+    """Every agreement with a tariff we read and a start, oldest first. One the
+    account lists twice (the same start) is kept once."""
+    out: dict[datetime, Agreement] = {}
+    for a in raw:
+        if not isinstance(a, dict):
+            continue
+        code = parse_tariff_code(a.get("tariff_code"))
+        start = _dt(a.get("valid_from"))
+        if code is None or start is None:
+            continue
+        end = _dt(a.get("valid_to"))
+        if end is not None and end <= start:
+            continue
+        out[start] = Agreement(tariff=code, valid_from=start, valid_to=end)
+    return tuple(out[k] for k in sorted(out))
+
+
 def _meter_point(raw: dict[str, Any], now: datetime) -> MeterPoint | None:
     mpan = str(raw.get("mpan") or "").strip()
     if not mpan:
@@ -130,8 +160,12 @@ def _meter_point(raw: dict[str, Any], now: datetime) -> MeterPoint | None:
         for m in raw.get("meters") or []
         if isinstance(m, dict) and str(m.get("serial_number") or "").strip()
     )
+    agreements = raw.get("agreements") or []
     return MeterPoint(
-        mpan=mpan, serials=serials, tariff=_current_tariff(raw.get("agreements") or [], now)
+        mpan=mpan,
+        serials=serials,
+        tariff=_current_tariff(agreements, now),
+        agreements=_agreements(agreements),
     )
 
 
