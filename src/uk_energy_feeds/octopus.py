@@ -110,7 +110,7 @@ async def fetch_agile_rates(
         if not collected:
             collected = await _day_night_rates(client, product, code, period_from, period_to)
         collected.sort(key=lambda r: r.valid_from)
-        return collected
+        return in_half_hours(collected, period_from, period_to)
     finally:
         if owns_client:
             await client.aclose()
@@ -118,6 +118,38 @@ async def fetch_agile_rates(
 
 _UK = ZoneInfo("Europe/London")
 _HALF_HOUR = timedelta(minutes=30)
+#: The longest band kept as Octopus gives it: a time-of-use day's (Go's 19
+#: hours). Anything longer is a flat rate.
+LONGEST_BAND = timedelta(days=1)
+
+
+def in_half_hours(
+    rates: Sequence[TariffRate], period_from: datetime, period_to: datetime
+) -> list[TariffRate]:
+    """The rates, with a flat rate cut into the window's half hours.
+
+    A flat tariff (Outgoing Octopus, a variable import) is one open-ended rate
+    from the day its price was set. Kept whole, it was never read again: rates
+    are looked up by when they begin, a day either side of the window
+    (``Repo.rates_for``), and one begun months before never is. a user's
+    Outgoing Octopus, 12p since 1 Mar 2026, was priced at 0p (16 Nov 2026).
+    A band of a day or less is kept as it is."""
+    out: list[TariffRate] = []
+    first = period_from.astimezone(UTC).replace(second=0, microsecond=0)
+    first -= timedelta(minutes=first.minute % 30)
+    for r in rates:
+        if r.valid_to - r.valid_from <= LONGEST_BAND:
+            out.append(r)
+            continue
+        slot = max(first, r.valid_from)
+        end = min(r.valid_to, period_to)
+        while slot < end:
+            out.append(TariffRate(slot, min(slot + _HALF_HOUR, r.valid_to), r.price_p))
+            slot += _HALF_HOUR
+    out.sort(key=lambda r: r.valid_from)
+    return out
+
+
 #: The cheap hours as a product's own description gives them: "a super low
 #: electricity rate between 23:30 - 05:30 every night" (Intelligent Octopus Go).
 #: A hyphen, an en dash or an em dash between the two times.
