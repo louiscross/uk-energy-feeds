@@ -1,36 +1,46 @@
-"""Octopus Power Up and Power Down windows, via the Kraken GraphQL API.
+"""Octopus's sessions, via the Kraken GraphQL API: Power Downs and Power Ups,
+the owner's booked Weekend Happy Hours, and the old Free Electricity windows.
 
-Octopus renamed these in 2025: Free Electricity became **Power Up**, Saving
-Sessions became **Power Down**, and the old integration entities disappear in
-January 2027. The new names are used throughout, because building against the
-deprecated vocabulary would be shipping something already on a timer.
+**Power Down and Power Up** (#772) are Octopus's Saving Sessions, read from its
+backend API (``BACKEND_GRAPHQL_URL``) as ``savingSessions.events``: each has a
+code, a window, a direction (``TURN_DOWN`` is Power Down, ``TURN_UP`` is Power
+Up) and ``rewardPerKwhInOctoPoints``, the rate. A Power Down pays Octopoints for
+each kWh imported under what Octopus expected the house to use; a Power Up pays
+them for each kWh used above it. Neither makes import free. An owner has to opt
+in to each one (Octopus's Saving Sessions page, read 18 Nov 2026: "Remember to
+opt in to each session otherwise you won't receive Octopoints"), and
+``joinSavingSessionsEvent`` does that with the same Kraken token. 800 Octopoints
+are £1 (octopus.energy/octoplus, read 18 Nov 2026), so a point is 1/8p.
 
-The REST tariff endpoints are public and unauthenticated; these are not. They
-need the account's own API key, exchanged for a Kraken token. A system without an
-Octopus credential simply has no events — that is a no-op, not an error.
+``savingSessions.account.joinedEvents`` says which the account has joined and,
+once Octopus has worked a session out, what it paid. Every field here was
+checked against the live schema by introspection on 18 Nov 2026. Until then
+Power Downs were read from ``customerFlexibilityCampaignEvents`` under guessed
+campaign slugs, and no Power Down or Power Up was ever stored for any home on
+live (checked 18 Nov 2026).
 
-**What we can and cannot get.** ``customerFlexibilityCampaignEvents`` returns a
-window (name, code, start, end) and nothing else. There is no rebate rate in the
-response. That is fine for Power Up, where the rate is definitionally zero, and
-it is why the Power Down rate has to be declared by the owner rather than
-fetched — see ``project data-provenance rules`` on not inventing numbers.
+**Free Electricity** (``free_electricity``, kind ``power_up``) is the older
+scheme, in which import really was 0p. Octopus says Power Ups replace it; its
+windows are still read, as the campaign's slug still answers.
 
 **Weekend Happy Hours** (#792) are a third kind: an hour, usually on a Sunday
 between 11:00 and 15:00, that the owner books on Octopus's dashboard, in which
 all their import is free up to 16 kWh, battery charging included (Octopus's
-page, read 16 Nov 2026; the scheme runs to 14 Feb 2027). A booking is not on
-the public API but on Octopus's backend one (``BACKEND_GRAPHQL_URL``), which
-takes the same Kraken token, as ``savingSessions.account.joinedEvents`` with
-``eventType`` ``WEEKEND_HAPPY_HOUR`` (checked against its live schema by
-introspection, 16 Nov 2026). Only booked hours come back: an hour the owner has
-not booked is not free, so it is never planned as if it were.
+page, read 16 Nov 2026; the scheme runs to 14 Feb 2027). They come back in the
+same ``joinedEvents``, with ``eventType`` ``WEEKEND_HAPPY_HOUR``. Only booked
+hours come back: an hour the owner has not booked is not free, so it is never
+planned as if it were.
+
+The REST tariff endpoints are public and unauthenticated; these are not. They
+need the account's own API key, exchanged for a Kraken token. A system without
+an Octopus credential simply has no events: a no-op, not an error.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -47,14 +57,14 @@ HAPPY_HOUR_TYPE = "WEEKEND_HAPPY_HOUR"
 #: A booking still to come or under way; a cancelled one is neither.
 _HAPPY_HOUR_LIVE = frozenset({"UPCOMING", "ONGOING"})
 
-#: Confirmed against the live API.
+#: The old Free Electricity campaign (kind ``power_up``), confirmed against the
+#: live API.
 POWER_UP_SLUG = "free_electricity"
 
-#: The Power Down slug is *not* confirmed. Octopus renamed the campaign and did
-#: not publish the replacement, so these are tried in order and the first that
-#: answers wins. An unknown slug returns an error we swallow, so a wrong guess
-#: costs a log line rather than a broken plan. Update once one is verified.
-POWER_DOWN_SLUGS = ("octoplus-power-down", "octoplus-saving-sessions")
+#: Octopus's direction for a session, and the backend's kind for it (#772).
+SESSION_KINDS = {"TURN_DOWN": "power_down", "TURN_UP": "power_up_points"}
+#: 800 Octopoints are £1 (octopus.energy/octoplus, read 18 Nov 2026).
+POINTS_PER_PENNY = 8
 
 _TOKEN_MUTATION = """
 mutation ObtainToken($apiKey: String!) {
@@ -80,12 +90,32 @@ query CampaignEvents($account: String!, $slug: String!, $spid: String!) {
 """
 
 
-_HAPPY_HOURS_QUERY = """
-query HappyHours($account: String!) {
+#: Every session Octopus has announced, and this account's part in them: which
+#: it has joined, and what each paid. The booked Happy Hours are among the
+#: joined events.
+_SAVING_SESSIONS_QUERY = """
+query SavingSessions($account: String!) {
   savingSessions {
-    account(accountNumber: $account) {
-      joinedEvents { eventId startAt endAt eventType eventStatus }
+    events {
+      id code startAt endAt eventType rewardPerKwhInOctoPoints
+      targetRegion { regionId }
     }
+    account(accountNumber: $account) {
+      hasJoinedCampaign
+      signedUpMeterPoint { regionId }
+      joinedEvents {
+        eventId startAt endAt eventType eventStatus
+        rewardGivenInOctoPoints rewardGivenInPence energyDeltaKwh
+      }
+    }
+  }
+}
+"""
+
+_JOIN_MUTATION = """
+mutation Join($account: String!, $code: String!) {
+  joinSavingSessionsEvent(input: {accountNumber: $account, eventCode: $code}) {
+    joinedEventCodes
   }
 }
 """
@@ -105,16 +135,61 @@ class CampaignEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class Session:
+    """A Power Down or Power Up Octopus has announced for this house's region."""
+
+    event_id: int
+    code: str
+    kind: str  # "power_down" | "power_up_points"
+    start: datetime
+    end: datetime
+    #: Octopoints a kWh; ``None`` when Octopus gave none (or 0).
+    points_per_kwh: int | None
+    joined: bool
+
+    @property
+    def p_per_kwh(self) -> float | None:
+        """The rate in pence, at 800 Octopoints to £1."""
+        return None if self.points_per_kwh is None else self.points_per_kwh / POINTS_PER_PENNY
+
+
+@dataclass(frozen=True, slots=True)
+class SessionResult:
+    """What a joined session paid, once Octopus has worked it out."""
+
+    event_id: int
+    points: int | None
+    pence: int | None
+    kwh: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class SavingSessionsRead:
+    """One read of ``savingSessions`` for an account."""
+
+    sessions: list[Session]
+    happy_hours: list[CampaignEvent]
+    results: list[SessionResult]
+    #: The account has signed up to Octopus's sessions: an event can only be
+    #: joined once it has.
+    signed_up: bool
+
+
+@dataclass(frozen=True, slots=True)
 class EventsResult:
     events: list[CampaignEvent]
-    #: Which POWER_DOWN_SLUGS candidate answered without error — the API confirms
-    #: a slug is right (or wrong) regardless of whether any session happens to be
-    #: scheduled right now. ``None`` means every candidate was rejected: the caller
-    #: should surface that rather than let the feature stay silently inert.
-    power_down_slug: str | None
-    #: Whether the booked Happy Hours were read. ``False`` is "not known", never
-    #: "none booked": the caller keeps the hours last seen rather than drop them.
-    happy_hours_read: bool = False
+    #: Whether ``savingSessions`` was read. ``False`` is "not known", never
+    #: "none": the caller keeps what it last saw, booked Happy Hours included.
+    sessions_read: bool = False
+    sessions: list[Session] = field(default_factory=list)
+    results: list[SessionResult] = field(default_factory=list)
+    signed_up: bool = False
+    #: The codes the backend joined for the owner in this fetch.
+    joined_now: list[str] = field(default_factory=list)
+
+    @property
+    def happy_hours_read(self) -> bool:
+        return self.sessions_read
 
 
 async def _post(
@@ -205,14 +280,109 @@ def parse_happy_hours(payload: dict[str, Any]) -> list[CampaignEvent]:
     return out
 
 
-async def fetch_happy_hours(
-    token: str, account: str, *, client: httpx.AsyncClient
-) -> list[CampaignEvent]:
-    """The Weekend Happy Hours the owner has booked, from Octopus's backend API."""
-    data = await _post(
-        client, _HAPPY_HOURS_QUERY, {"account": account}, token=token, url=BACKEND_GRAPHQL_URL
+def _int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def parse_saving_sessions(payload: dict[str, Any]) -> SavingSessionsRead:
+    """The Power Downs and Power Ups for this house, what the joined ones paid,
+    and the booked Happy Hours, from a ``savingSessions`` answer.
+
+    A session aimed at regions (``targetRegion``) is kept only when the account's
+    signed-up meter is in one of them; when Octopus doesn't say which region the
+    meter is in, such a session is left out, since it can't be told to be this
+    house's. One with a missing field is skipped. A rate of 0 or none is
+    ``None``: not known, never "pays nothing"."""
+    root = payload.get("savingSessions") or {}
+    account = root.get("account") or {}
+    meter = account.get("signedUpMeterPoint") or {}
+    region = _int(meter.get("regionId"))
+    joined_nodes = [n for n in account.get("joinedEvents") or [] if isinstance(n, dict)]
+    joined_ids = {_int(n.get("eventId")) for n in joined_nodes} - {None}
+
+    sessions: list[Session] = []
+    for node in root.get("events") or []:
+        if not isinstance(node, dict):
+            continue
+        kind = SESSION_KINDS.get(str(node.get("eventType")))
+        event_id, code = _int(node.get("id")), node.get("code")
+        start, end = node.get("startAt"), node.get("endAt")
+        if kind is None or event_id is None or not code or not start or not end:
+            continue
+        targets = {
+            _int(t.get("regionId")) for t in node.get("targetRegion") or [] if isinstance(t, dict)
+        } - {None}
+        if targets and region not in targets:
+            continue
+        points = _int(node.get("rewardPerKwhInOctoPoints"))
+        sessions.append(
+            Session(
+                event_id=event_id,
+                code=str(code),
+                kind=kind,
+                start=dtparser.isoparse(str(start)),
+                end=dtparser.isoparse(str(end)),
+                points_per_kwh=points if points else None,
+                joined=event_id in joined_ids,
+            )
+        )
+    sessions.sort(key=lambda e: e.start)
+
+    results: list[SessionResult] = []
+    for node in joined_nodes:
+        if node.get("eventType") not in SESSION_KINDS:
+            continue
+        event_id = _int(node.get("eventId"))
+        points, pence = (
+            _int(node.get("rewardGivenInOctoPoints")),
+            _int(node.get("rewardGivenInPence")),
+        )
+        kwh = node.get("energyDeltaKwh")
+        if event_id is None or (points is None and pence is None):
+            continue
+        results.append(
+            SessionResult(
+                event_id=event_id,
+                points=points,
+                pence=pence,
+                kwh=float(kwh) if isinstance(kwh, (int, float)) else None,
+            )
+        )
+
+    return SavingSessionsRead(
+        sessions=sessions,
+        happy_hours=parse_happy_hours(payload),
+        results=results,
+        signed_up=bool(account.get("hasJoinedCampaign")),
     )
-    return parse_happy_hours(data)
+
+
+async def fetch_saving_sessions(
+    token: str, account: str, *, client: httpx.AsyncClient
+) -> SavingSessionsRead:
+    """Octopus's sessions and this account's part in them, from its backend API."""
+    data = await _post(
+        client, _SAVING_SESSIONS_QUERY, {"account": account}, token=token, url=BACKEND_GRAPHQL_URL
+    )
+    return parse_saving_sessions(data)
+
+
+async def join_session(token: str, account: str, code: str, *, client: httpx.AsyncClient) -> bool:
+    """Opt the account in to one session. True when Octopus lists it as joined."""
+    data = await _post(
+        client,
+        _JOIN_MUTATION,
+        {"account": account, "code": code},
+        token=token,
+        url=BACKEND_GRAPHQL_URL,
+    )
+    codes = (data.get("joinSavingSessionsEvent") or {}).get("joinedEventCodes") or []
+    return code in {str(c) for c in codes}
 
 
 async def _events_for_slug(
@@ -232,16 +402,25 @@ async def fetch_events(
     mpan: str,
     *,
     account_number: str | None = None,
+    join: bool = False,
+    now: datetime | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> EventsResult:
-    """Every upcoming Power Up and Power Down window for this account, and the
-    Weekend Happy Hours the owner has booked.
+    """Every upcoming Free Electricity window for this account, Octopus's Power
+    Downs and Power Ups, and the Weekend Happy Hours the owner has booked.
+
+    With ``join``, each Power Down and Power Up still to start that the account
+    hasn't joined is joined, where the account has signed up to Octopus's
+    sessions. Joining costs the owner nothing: a session that goes badly pays
+    nothing and charges nothing. One that Octopus refuses stays unjoined and is
+    tried again on the next fetch.
 
     ``mpan`` doubles as the supply-point identifier the API wants. The account
     number is looked up from the key when not supplied.
     """
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=30.0)
+    now = now or datetime.now(tz=UTC)
     try:
         token = await obtain_token(api_key, client=client)
         account = account_number or await fetch_account_number(token, client=client)
@@ -250,33 +429,39 @@ async def fetch_events(
             token, account, mpan, POWER_UP_SLUG, "power_up", client=client
         )
 
-        # Only one Power Down slug can be right; stop at the first that answers
-        # *without an error* — an empty-but-successful response still confirms the
-        # slug, since a session simply may not be scheduled right now.
-        power_down_slug: str | None = None
-        for slug in POWER_DOWN_SLUGS:
-            try:
-                found = await _events_for_slug(
-                    token, account, mpan, slug, "power_down", client=client
-                )
-            except (OctopusEventsError, httpx.HTTPError):
-                continue
-            power_down_slug = slug
-            log.info("octopus power-down campaign slug %r confirmed (%d events)", slug, len(found))
-            events.extend(found)
-            break
-
-        # A Happy Hours outage must not cost the Power Ups above, and must not
-        # read as "none booked" (``happy_hours_read``).
-        happy_hours_read = False
+        # A sessions outage must not cost the Free Electricity above, and must
+        # not read as "none" (``sessions_read``).
         try:
-            events.extend(await fetch_happy_hours(token, account, client=client))
-            happy_hours_read = True
+            read = await fetch_saving_sessions(token, account, client=client)
         except Exception:
-            log.warning("octopus happy hours fetch failed", exc_info=True)
+            log.warning("octopus saving sessions fetch failed", exc_info=True)
+            return EventsResult(events=events)
+
+        events.extend(read.happy_hours)
+        sessions = read.sessions
+        joined_now: list[str] = []
+        if join and read.signed_up:
+            for s in sessions:
+                if s.joined or s.start <= now:
+                    continue
+                try:
+                    took = await join_session(token, account, s.code, client=client)
+                except (OctopusEventsError, httpx.HTTPError):
+                    log.warning("octopus refused to join session %s", s.code, exc_info=True)
+                    continue
+                if took:
+                    joined_now.append(s.code)
+            if joined_now:
+                done = set(joined_now)
+                sessions = [replace(s, joined=True) if s.code in done else s for s in sessions]
 
         return EventsResult(
-            events=events, power_down_slug=power_down_slug, happy_hours_read=happy_hours_read
+            events=events,
+            sessions_read=True,
+            sessions=sessions,
+            results=read.results,
+            signed_up=read.signed_up,
+            joined_now=joined_now,
         )
     finally:
         if owns_client:
