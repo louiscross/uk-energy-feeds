@@ -19,6 +19,16 @@ planned, which on Intelligent Octopus Go gives the whole home the cheaper rate;
 ``BOOST``, a charge the owner asked for now, at the day rate; ``TEST``, Octopus
 testing the connection. All three are the car drawing power, so all three
 hold the battery (``scheduler.car_charging``).
+
+``flexPlannedDispatches`` documents one refusal of its own, ``KT-CT-4340``,
+"Unable to fetch planned dispatches." (the query's reference page, read 18 Nov
+2026). a user's car (``device-id``) gets it at some fetches and its slots at
+others: Railway's log showed it refused on 16 Nov at 20:32 (#773), and on the
+night of 18 Nov its slots were stored by fetches from 01:32 to 06:32. So it
+means that car's slots are not known this time, never that the account has
+none: its last-seen slots stand (``CarFetch.refused``), and every other car on
+the account is still read. Until 18 Nov one refusal raised out of the whole
+fetch.
 """
 
 from __future__ import annotations
@@ -31,12 +41,20 @@ from typing import Any
 import httpx
 from dateutil import parser as dtparser
 
-from solarclub.ingest.octopus_events import _post, fetch_account_number, obtain_token
+from solarclub.ingest.octopus_events import (
+    OctopusEventsError,
+    _post,
+    fetch_account_number,
+    obtain_token,
+)
 
 log = logging.getLogger(__name__)
 
 #: ``KrakenFlexDeviceTypes`` for a car (SmartFlexVehicle and charge points alike).
 CAR_DEVICE_TYPE = "ELECTRIC_VEHICLES"
+#: ``flexPlannedDispatches``'s own refusal: "Unable to fetch planned dispatches."
+NOT_FETCHED_CODE = "KT-CT-4340"
+NOT_FETCHED_MESSAGE = "Unable to fetch planned dispatches."
 #: The slot types Octopus documents. Anything else is kept, under its own name.
 SLOT_TYPES = ("SMART", "BOOST", "TEST")
 
@@ -84,7 +102,28 @@ class CarSlot:
     @property
     def code(self) -> str:
         """Stable across refetches of the same slot: the row's primary key."""
-        return f"car:{self.device_id}:{self.start.isoformat()}"
+        return code_prefix(self.device_id) + self.start.isoformat()
+
+
+def code_prefix(device_id: str) -> str:
+    """What every stored slot of one car starts with (``CarSlot.code``)."""
+    return f"car:{device_id}:"
+
+
+@dataclass(frozen=True, slots=True)
+class CarFetch:
+    """One read of an account's planned car charges."""
+
+    #: every slot of the cars that were read, earliest first
+    slots: list[CarSlot]
+    #: cars Octopus refused this time (``KT-CT-4340``): not known, never none,
+    #: so the slots last seen for them stand
+    refused: list[str]
+
+
+def _not_fetched(exc: OctopusEventsError) -> bool:
+    """Octopus's own "Unable to fetch planned dispatches." for one car."""
+    return exc.code == NOT_FETCHED_CODE or (exc.code is None and str(exc) == NOT_FETCHED_MESSAGE)
 
 
 def car_device_ids(payload: dict[str, Any]) -> list[str]:
@@ -130,9 +169,11 @@ async def fetch_car_slots(
     *,
     account_number: str | None = None,
     client: httpx.AsyncClient | None = None,
-) -> list[CarSlot]:
+) -> CarFetch:
     """Every planned car charge on the account, for every car on it. An
-    account with no car has none: an empty list, not an error."""
+    account with no car has none: no slots, not an error. A car Octopus
+    refuses (``KT-CT-4340``) is named in ``refused`` and the rest are still
+    read; any other failure raises, as before."""
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=30.0)
     try:
@@ -140,11 +181,24 @@ async def fetch_car_slots(
         account = account_number or await fetch_account_number(token, client=client)
         devices = await _post(client, _DEVICES_QUERY, {"account": account}, token=token)
         slots: list[CarSlot] = []
+        refused: list[str] = []
         for device_id in car_device_ids(devices):
-            data = await _post(client, _DISPATCHES_QUERY, {"deviceId": device_id}, token=token)
+            try:
+                data = await _post(client, _DISPATCHES_QUERY, {"deviceId": device_id}, token=token)
+            except OctopusEventsError as exc:
+                if not _not_fetched(exc):
+                    raise
+                log.info(
+                    "octopus gave no planned dispatches for car %s this time (%s); "
+                    "its slots last seen stand",
+                    device_id,
+                    exc.code or exc,
+                )
+                refused.append(device_id)
+                continue
             slots.extend(parse_dispatches(data, device_id))
         slots.sort(key=lambda s: s.start)
-        return slots
+        return CarFetch(slots=slots, refused=refused)
     finally:
         if owns_client:
             await client.aclose()

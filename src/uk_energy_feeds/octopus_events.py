@@ -122,7 +122,15 @@ mutation Join($account: String!, $code: String!) {
 
 
 class OctopusEventsError(RuntimeError):
-    """The API refused us. Never fatal — the caller degrades to no events."""
+    """The API refused us. Never fatal — the caller degrades to no events.
+
+    ``code`` is Octopus's own error code where it gave one
+    (``extensions.errorCode``, e.g. ``KT-CT-4340``), so a caller can tell a
+    refusal it expects from a fault."""
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +214,13 @@ async def _post(
     payload = resp.json()
     # GraphQL reports failures in a 200 body, so status alone proves nothing.
     if payload.get("errors"):
-        raise OctopusEventsError(str(payload["errors"][0].get("message", "unknown error")))
+        first = payload["errors"][0]
+        extensions = first.get("extensions") if isinstance(first, dict) else None
+        code = extensions.get("errorCode") if isinstance(extensions, dict) else None
+        raise OctopusEventsError(
+            str(first.get("message", "unknown error")),
+            code=str(code) if code else None,
+        )
     data = payload.get("data")
     if not isinstance(data, dict):
         raise OctopusEventsError("response had no data")
