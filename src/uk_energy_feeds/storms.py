@@ -273,7 +273,7 @@ async def refresh(repo: Repo, client: httpx.AsyncClient, now: datetime) -> int:
         res = await client.get(WARNINGS, timeout=30.0)
         res.raise_for_status()
         warnings = parse(res.text, now)
-    except (httpx.HTTPError, ET.ParseError):
+    except (httpx.HTTPError, ET.ParseError, ValueError):
         log.warning("Met Office warnings couldn't be read; kept as they were", exc_info=True)
         return 0
     live = [w for w in warnings if fills(w.colour, w.weather)]
