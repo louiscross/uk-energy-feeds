@@ -48,7 +48,7 @@ from dateutil import parser as dtparser
 
 log = logging.getLogger(__name__)
 
-GRAPHQL_URL = "https://api.octopus.energy/v1/graphql/"
+GRAPHQL_URL = "https://api.oegb-kraken.energy/v1/graphql/"
 #: Where the owner's booked Happy Hours are (#792); the same Kraken token works.
 BACKEND_GRAPHQL_URL = "https://api.backend.octopus.energy/v1/graphql/"
 

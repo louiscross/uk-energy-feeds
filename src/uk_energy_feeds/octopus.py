@@ -20,7 +20,9 @@ from zoneinfo import ZoneInfo
 import httpx
 from dateutil import parser as dtparser
 
-API_ROOT = "https://api.octopus.energy/v1"
+# Octopus moved its API here: from 2 Dec 2026 some requests to the old
+# api.octopus.energy answered 410 Gone, "DOMAIN_MIGRATED" (#1123).
+API_ROOT = "https://api.oegb-kraken.energy/v1"
 # The Agile version open to new customers. 24-04-03 closed on 01 Oct 2024;
 # it still serves rates, identical to this one for now (checked 12 Sep 2026,
 # region G), but a house that never connects Octopus should be priced on the

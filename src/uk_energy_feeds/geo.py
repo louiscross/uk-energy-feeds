@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import httpx
 
 POSTCODES_API = "https://api.postcodes.io/postcodes"
-OCTOPUS_GSP_API = "https://api.octopus.energy/v1/industry/grid-supply-points/"
+OCTOPUS_GSP_API = "https://api.oegb-kraken.energy/v1/industry/grid-supply-points/"
 
 #: Decimal places of a coordinate sent to a forecast service: about a kilometre.
 #: A weather model's grid is several, so the forecast is the same (measured

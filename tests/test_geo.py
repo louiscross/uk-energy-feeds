@@ -38,7 +38,7 @@ async def test_a_postcode_gives_the_location_and_the_octopus_region() -> None:
     client = _client(
         {
             "https://api.postcodes.io/postcodes/SW1A1AA": PC,
-            "https://api.octopus.energy/v1/industry/grid-supply-points/": GSP,
+            "https://api.oegb-kraken.energy/v1/industry/grid-supply-points/": GSP,
         }
     )
     loc = await lookup_postcode("sw1a1aa", client=client)
@@ -68,7 +68,7 @@ async def test_an_ambiguous_region_is_left_unset_rather_than_guessed() -> None:
     client = _client(
         {
             "https://api.postcodes.io/postcodes/": PC,
-            "https://api.octopus.energy/v1/industry/grid-supply-points/": two,
+            "https://api.oegb-kraken.energy/v1/industry/grid-supply-points/": two,
         }
     )
     loc = await lookup_postcode("SW1A 1AA", client=client)
