@@ -17,8 +17,13 @@ a half hour Bright has no reading for comes back as null, where the default is
 0. A battery home really does import nothing for hours at a time, so a missing
 half hour must never be stored as a zero.
 
-**Not yet run against a real Bright account.** The first owner to connect one
-is the test.
+**Run against real Bright accounts since 27 Nov 2026**: the EDF Solis account-a
+imported 4,590 half hours on 27 Nov and 5 Dec. The EDF Fox ESS account-b's try
+on 11 Dec signed in and came back with no electricity meter, in a third of a
+second where the import that worked took six: nothing said what Bright had
+listed. ``BrightNoMeter`` now carries what the account held (``found``, no
+names or ids), the route logs it, and an account with no home on it at all
+(``BrightNoHome``, a meter never joined in the Bright app) is told so.
 
 The owner's Bright email and password are used for one sign-in and are never
 stored, logged or sealed: the token lasts seven days and is thrown away when the
@@ -62,7 +67,19 @@ class BrightAuthError(BrightError):
 
 
 class BrightNoMeter(BrightError):
-    """The account has no electricity readings to give (yet)."""
+    """The account has no electricity readings to give (yet).
+
+    ``found``: what the account held, for the log: how many homes and each
+    resource's classifier, never a name, an id or a reading."""
+
+    def __init__(self, message: str, *, found: str = "") -> None:
+        super().__init__(message)
+        self.found = found
+
+
+class BrightNoHome(BrightNoMeter):
+    """The account has no home on it at all: its meter was never joined in
+    the Bright app, or Bright hasn't finished joining it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,11 +134,14 @@ async def sign_in(client: httpx.AsyncClient, username: str, password: str) -> st
 
 
 async def electricity_meter(client: httpx.AsyncClient, token: str) -> BrightMeter:
-    """The account's electricity readings: the first home that has an active
-    ``electricity.consumption`` resource."""
+    """The account's electricity readings: the first home's active
+    ``electricity.consumption`` resource, else an inactive one, whose past
+    half hours Bright may still hold (a meter whose link has lapsed)."""
     homes = _json(await client.get(f"{API_ROOT}/virtualentity", headers=_headers(token)), "homes")
     if not isinstance(homes, list):
         raise BrightError("homes: not a list")
+    listed: list[str] = []
+    lapsed: BrightMeter | None = None
     for home in homes:
         ve_id = home.get("veId") if isinstance(home, dict) else None
         if not ve_id:
@@ -134,14 +154,22 @@ async def electricity_meter(client: httpx.AsyncClient, token: str) -> BrightMete
         )
         resources = detail.get("resources") if isinstance(detail, dict) else None
         for r in resources or []:
-            if (
-                isinstance(r, dict)
-                and r.get("classifier") == ELECTRICITY
-                and r.get("active", True)
-                and r.get("resourceId")
-            ):
-                return BrightMeter(str(r["resourceId"]), str(home.get("name") or ""))
-    raise BrightNoMeter("Bright has no electricity readings on this account yet")
+            if not isinstance(r, dict):
+                continue
+            active = r.get("active", True) is not False
+            listed.append(f"{r.get('classifier')}{'' if active else ' (inactive)'}")
+            if r.get("classifier") != ELECTRICITY or not r.get("resourceId"):
+                continue
+            meter = BrightMeter(str(r["resourceId"]), str(home.get("name") or ""))
+            if active:
+                return meter
+            lapsed = lapsed or meter
+    if lapsed is not None:
+        return lapsed
+    found = f"{len(homes)} home(s); resources: {', '.join(listed) or 'none'}"
+    if not homes:
+        raise BrightNoHome("Bright has no home on this account", found=found)
+    raise BrightNoMeter("Bright has no electricity readings on this account yet", found=found)
 
 
 def parse_readings(payload: Any) -> list[BrightReading]:
