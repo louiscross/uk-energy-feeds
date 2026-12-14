@@ -20,8 +20,8 @@ from zoneinfo import ZoneInfo
 import httpx
 from dateutil import parser as dtparser
 
-# Octopus moved its API here: from 2 Dec 2026 some requests to the old
-# api.octopus.energy answered 410 Gone, "DOMAIN_MIGRATED" (#1123).
+# Octopus moved its REST and GraphQL endpoints here after retiring
+# api.octopus.energy with 410 Gone ("DOMAIN_MIGRATED") on some routes.
 API_ROOT = "https://api.oegb-kraken.energy/v1"
 # The Agile version open to new customers. 24-04-03 closed on 01 Oct 2024;
 # it still serves rates, identical to this one for now (checked 12 Sep 2026,
@@ -201,9 +201,9 @@ async def _day_night_rates(
     period_from: datetime,
     period_to: datetime,
 ) -> list[TariffRate]:
-    """A one-register product that publishes no half-hourly rates: since 1 Oct
-    2026, Intelligent Octopus Go (``IOG-SMB-FIX-12M-26-10-01``) has only a day
-    rate and a night rate, and its cheap hours only in its description (#373).
+    """A one-register product that publishes no half-hourly rates: some tariffs
+    such as ``IOG-SMB-FIX-12M-26-10-01`` publish only a day rate and a night
+    rate, with cheap hours stated in the product description.
     Priced half hour by half hour from those, or not at all."""
     base = f"{API_ROOT}/products/{product}"
     try:

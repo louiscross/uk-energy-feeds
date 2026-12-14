@@ -34,8 +34,8 @@ def _payload(members: list[list[float | None]], start: datetime = T12) -> dict[s
 
 def test_each_value_is_the_hour_before_its_timestamp() -> None:
     """Open-Meteo radiation is the "average of the preceding hour". A value
-    stamped 12:00 is 11:00-12:00 — read as 12:00-13:00 it would put the sun an
-    hour late, the Forecast.Solar bug over again."""
+    stamped 12:00 is 11:00 to 12:00: reading it as 12:00 to 13:00 would put the
+    sun an hour late."""
     ends, members = member_series(_payload([[500.0]]))
     slots = array_half_hours(ends, members, ARRAY)[0]
     assert set(slots) == {T12 - timedelta(hours=1), T12 - timedelta(minutes=30)}

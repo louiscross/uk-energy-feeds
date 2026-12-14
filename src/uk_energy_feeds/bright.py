@@ -14,7 +14,7 @@ and the four calls used here. One thing it leaves out, ``nulls=1``, is taken
 from an open-source client that uses it in production
 (github.com/cybermaggedon/pyglowmarkt, Apache-2.0, checked 2 Oct 2026): with it
 a half hour Bright has no reading for comes back as null, where the default is
-0. A battery home really does import nothing for hours at a time, so a missing
+0. A home with solar or storage can genuinely import nothing for hours at a time, so a missing
 half hour must never be stored as a zero.
 
 **Verified against real Bright accounts**: some accounts sign in and return
@@ -95,7 +95,7 @@ class BrightReading:
 
     @property
     def mean_w(self) -> float:
-        """The half hour's mean power, as ``load_history`` stores it."""
+        """The half hour's mean power in watts."""
         return self.kwh * 2000.0
 
 

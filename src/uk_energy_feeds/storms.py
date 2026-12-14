@@ -116,7 +116,7 @@ _SCOTLAND: dict[str, str] = {
     ),
 }
 
-#: Weather whose warning fills the battery at any colour, and rain from amber.
+#: Weather whose warning matches power-cut criteria at any colour, and rain from amber.
 _ANY_COLOUR = ("wind", "snow", "ice", "thunderstorm", "lightning")
 
 _MONTHS = {
@@ -149,8 +149,7 @@ class Warning:
 
 
 def fills(colour: str, weather: str) -> bool:
-    """Whether a warning's weather can bring the power down enough for the
-    plan to fill the battery before it."""
+    """Whether a warning's weather is severe enough to risk power cuts."""
     w = weather.lower()
     return any(k in w for k in _ANY_COLOUR) or ("rain" in w and colour.lower() != "yellow")
 
@@ -232,7 +231,7 @@ async def regions(client: httpx.AsyncClient, postcodes: Iterable[str]) -> dict[s
 
 
 def warnings_for(region: str | None, warnings: Sequence[Warning]) -> list[PlannedCut]:
-    """The warnings that fill the battery for a house in this region."""
+    """The matching severe-weather warnings for a house in this region."""
     return [w.notice for w in warnings if w.region == region and fills(w.colour, w.weather)]
 
 

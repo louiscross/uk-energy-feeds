@@ -1,13 +1,12 @@
 """An exact address to the house's own coordinates, through OpenStreetMap.
 
-Used once, when a connection reports the address (Octopus's supply address, or
-an address in Sigenergy's system entry). The house location is for the product —
-the drawing, a map, the sun over the actual roof — not the forecast, which the
-postcode already places well inside the weather model's grid.
+Used once when a connection reports a supply address to locate the building
+itself (for example roof mapping), rather than the forecast coordinates which
+the postcode centroid already covers.
 
 Nominatim's public API, under its usage policy (operations.osmfoundation.org/
-policies/nominatim, read 11 Sep 2026): one user-triggered request per connect,
-identified as this application (never a person), cached in ``systems.detected``,
+policies/nominatim, read 11 Sep 2026): one user-triggered request per lookup,
+identified as this application (never a person), cached by the caller,
 no autocomplete, no bulk work, and "© OpenStreetMap contributors" shown wherever
 a location from it is. Checked 11 Sep 2026: "10 Downing Street, SW1A 2AA"
 resolved to the building itself.

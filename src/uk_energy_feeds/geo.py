@@ -4,14 +4,12 @@ Octopus region its prices come from.
 Owners know their postcode; nobody knows their latitude. Two free, keyless,
 public sources, both documented and both checked 10 Sep 2026:
 
-* postcodes.io — the ONS postcode directory: centroid latitude/longitude and the
-  local authority, for the solar forecast and weather. A postcode centroid is
+* postcodes.io: the ONS postcode directory, giving centroid latitude/longitude
+  and the local authority for solar and weather lookups. A postcode centroid is
   within a few hundred metres of any house in it, which is far finer than a
   weather model's grid.
-* Octopus's grid-supply-point lookup — the region letter (``_C`` → ``C``) that
-  selects the Agile prices for that address. Guessing it wrong prices every half
-  hour against the wrong region; it was a placeholder ``A`` on every system
-  until this existed.
+* Octopus's grid-supply-point lookup: the region letter (``_C`` -> ``C``) that
+  selects the Agile prices for that address.
 
 A postcode neither source recognises is an error, never a default location.
 """

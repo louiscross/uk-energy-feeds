@@ -85,8 +85,8 @@ DNO_NAME: dict[str, str] = {
     "spen": "SP Energy Networks",
 }
 
-#: The operators whose planned cuts the backend reads. SP Electricity North West's
-#: only with its key (``keyed``).
+#: The operators whose planned cuts this library reads. SP Electricity North
+#: West's only with its key (``keyed``).
 READ: frozenset[str] = frozenset({"nged", "ukpn", "ssen", "npg", "enwl"})
 
 NGED_CSV = (
@@ -120,8 +120,8 @@ ENWL_UPDATED = time(4, 0)
 
 @dataclass(frozen=True, slots=True)
 class PlannedCut:
-    """A notice the plan fills the battery before: a planned cut, or (from
-    ``ingest.storms``) a Met Office warning, ``kind`` 'storm_warning'."""
+    """A planned power cut notice, or (from ``uk_energy_feeds.storms``) a Met
+    Office severe weather warning with ``kind`` 'storm_warning'."""
 
     source: str
     ref: str

@@ -1,34 +1,29 @@
-"""Intelligent Octopus Go's car charging slots, via the Kraken GraphQL API (#773).
+"""Intelligent Octopus Go's car charging slots, via the Kraken GraphQL API.
 
 On Intelligent Octopus Go, Octopus decides when the car charges, and plans it
 ahead: ``flexPlannedDispatches(deviceId)`` returns each planned slot (start,
 end, the energy it adds and its type) for one SmartFlex device. The car's
 device ID comes from ``devices(accountNumber)``, the devices registered to the
 account; a car is ``deviceType: ELECTRIC_VEHICLES``. Both need the account's
-own API key, exchanged for a Kraken token as for Power Up
-(``ingest.octopus_events``).
+own API key, exchanged for a Kraken token via
+``uk_energy_feeds.octopus_events``.
 
 From Octopus's own API reference (developer.oegb-kraken.energy, read 16 Nov
 2026): ``plannedDispatches(accountNumber)`` is the older query, deprecated on
 27 May 2025 for removal on or after 16 Jan 2026, so it is not used.
 ``flexPlannedDispatches`` is limited to 5 calls a minute per user; one call per
-car per plan is well inside that.
+car per schedule run is well inside that.
 
 The slot types (``SmartFlexChargingType``): ``SMART``, a charge Octopus
 planned, which on Intelligent Octopus Go gives the whole home the cheaper rate;
 ``BOOST``, a charge the owner asked for now, at the day rate; ``TEST``, Octopus
-testing the connection. All three are the car drawing power, so all three
-hold the battery (``scheduler.car_charging``).
+testing the connection.
 
 ``flexPlannedDispatches`` documents one refusal of its own, ``KT-CT-4340``,
-"Unable to fetch planned dispatches." (the query's reference page, read 18 Nov
-2026). a user's car (``device-id``) gets it at some fetches and its slots at
-others: Railway's log showed it refused on 16 Nov at 20:32 (#773), and on the
-night of 18 Nov its slots were stored by fetches from 01:32 to 06:32. So it
-means that car's slots are not known this time, never that the account has
-none: its last-seen slots stand (``CarFetch.refused``), and every other car on
-the account is still read. Until 18 Nov one refusal raised out of the whole
-fetch.
+"Unable to fetch planned dispatches." In practice, a vehicle can return that
+refusal intermittently between successful fetches, so it means that car's slots
+are unknown for this request rather than empty: refused device IDs are listed
+in ``CarFetch.refused`` while every other car on the account is still read.
 """
 
 from __future__ import annotations

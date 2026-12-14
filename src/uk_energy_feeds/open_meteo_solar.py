@@ -6,27 +6,24 @@ plan and whose P10/P90 band was a heuristic.
 
 What it is:
 
-* **Irradiance on the array's own plane** — ``global_tilted_irradiance`` for the
-  array's tilt and azimuth (Open-Meteo's convention matches ours: 0 = south,
+* **Irradiance on the array's own plane:** ``global_tilted_irradiance`` for
+  the array's tilt and azimuth (Open-Meteo's convention: 0 = south,
   -90 = east, 90 = west).
-* **51 ensemble members** from ECMWF IFS 0.25° (``ecmwf_ifs025``), hourly. The
-  P10/P50/P90 we store are percentiles across the members — real spread, not a
-  band drawn around one number.
+* **51 ensemble members** from ECMWF IFS 0.25 degrees (``ecmwf_ifs025``),
+  hourly. P10, P50, and P90 are percentiles across the members, giving real
+  spread rather than a heuristic band around one point estimate.
 * **Energy for the hour *ending* at each timestamp.** Open-Meteo documents its
-  radiation as "average of the preceding hour". Read as the hour starting there,
-  every value would land an hour late — the exact mistake that put
-  Forecast.Solar's sun two hours late (``b8a5980``). Timestamps are requested as
-  Unix seconds, so no zone is ever inferred.
+  radiation as "average of the preceding hour". Reading it as the hour starting
+  there shifts every value an hour late. Timestamps are requested as
+  Unix seconds so no zone is inferred.
 
-What is modelled, and labelled so: array output is irradiance times kWp times a
-fixed performance ratio times the array's shading factor. The ratio stands in for
-temperature, inverter, wiring and soiling losses; the planner's existing bias
-correction then calibrates the whole chain against the system's own measured
-generation. The forecast's ``source`` says ``open-meteo-ecmwf-ens`` so nothing
-downstream can mistake it for a measurement.
+Array output is irradiance times kWp times a fixed performance ratio times the
+array's shading factor. The ratio approximates temperature, inverter, wiring,
+and soiling losses, and ``source`` is set to ``open-meteo-ecmwf-ens`` so
+callers can distinguish modelled values from measurements.
 
-Open-Meteo's free API is for non-commercial use; a paid plan is needed before
-revenue (``BUILD.md`` step 6).
+Open-Meteo's free API is for non-commercial use; a paid plan is needed for
+commercial workloads.
 """
 
 from __future__ import annotations
@@ -84,7 +81,7 @@ class EnsembleSlot:
 
 
 def member_series(payload: dict[str, Any]) -> tuple[list[datetime], list[list[float | None]]]:
-    """``(hour_ends, members)`` — each member a list aligned with ``hour_ends``.
+    """Return ``(hour_ends, members)``, one series per member aligned with ``hour_ends``.
 
     ``hour_ends`` are UTC instants marking the *end* of the hour each value
     averages. A member key is the control run (``global_tilted_irradiance``) or
@@ -118,8 +115,8 @@ def array_half_hours(
 
     Each hourly value is the mean irradiance over ``(end - 1h, end]``, so its
     energy is split evenly between the two half hours of that hour. A missing
-    value (``null``) leaves that member's two slots out rather than zero — a
-    member with a hole must not drag the percentiles towards dark.
+    value (``null``) leaves that member's two slots out rather than zero, so a
+    member with a gap does not drag percentiles downward.
     """
     watts_per_wm2 = array.kwp * PERFORMANCE_RATIO * array.shading_factor
     out: list[dict[datetime, float]] = []

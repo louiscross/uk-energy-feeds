@@ -1,12 +1,9 @@
-"""Weather via Open-Meteo — the conditions behind the generation forecast.
+"""Weather via Open-Meteo: conditions alongside solar irradiance forecasts.
 
-Free, no key, no attribution requirement. This is display and explanation only:
-the planner's input stays the watt-hour forecast from forecast.solar, because a
-second opinion on the sky would be a second, unvalidated generation model.
+Free, no key, no attribution requirement. This module provides display-level
+meteorological context rather than a PV generation model.
 
-Everything is nullable all the way down. A weather outage must degrade the panel
-to "not available", never a plan to no plan.
-"""
+Everything is nullable all the way down, so a partial feed leaves gaps as None."""
 
 from __future__ import annotations
 
@@ -66,9 +63,8 @@ def _as_int(values: list[Any] | None, i: int) -> int | None:
 def _as_utc(values: list[Any] | None, i: int) -> datetime | None:
     """Open-Meteo timestamps are naive local time unless timeformat says otherwise.
 
-    We always request ``timezone=UTC``, so a naive string is UTC — stamp it
-    rather than letting it default to the server's zone, which is the bug that
-    made every date in the web app wrong once already.
+    We always request ``timezone=UTC``, so a naive string is stamped as UTC
+    rather than letting it default to the host system timezone.
     """
     if not values or i >= len(values) or values[i] is None:
         return None

@@ -1,7 +1,7 @@
 """Octopus's sessions, via the Kraken GraphQL API: Power Downs and Power Ups,
 the owner's booked Weekend Happy Hours, and the old Free Electricity windows.
 
-**Power Down and Power Up** (#772) are Octopus's Saving Sessions, read from its
+**Power Down and Power Up** are Octopus's Saving Sessions, read from its
 backend API (``BACKEND_GRAPHQL_URL``) as ``savingSessions.events``: each has a
 code, a window, a direction (``TURN_DOWN`` is Power Down, ``TURN_UP`` is Power
 Up) and ``rewardPerKwhInOctoPoints``, the rate. A Power Down pays Octopoints for
@@ -23,9 +23,9 @@ live (checked 18 Nov 2026).
 scheme, in which import really was 0p. Octopus says Power Ups replace it; its
 windows are still read, as the campaign's slug still answers.
 
-**Weekend Happy Hours** (#792) are a third kind: an hour, usually on a Sunday
+**Weekend Happy Hours** are a third kind: an hour, usually on a Sunday
 between 11:00 and 15:00, that the owner books on Octopus's dashboard, in which
-all their import is free up to 16 kWh, battery charging included (Octopus's
+import is free up to 16 kWh (Octopus's
 page, read 16 Nov 2026; the scheme runs to 14 Feb 2027). They come back in the
 same ``joinedEvents``, with ``eventType`` ``WEEKEND_HAPPY_HOUR``. Only booked
 hours come back: an hour the owner has not booked is not free, so it is never
@@ -49,7 +49,7 @@ from dateutil import parser as dtparser
 log = logging.getLogger(__name__)
 
 GRAPHQL_URL = "https://api.oegb-kraken.energy/v1/graphql/"
-#: Where the owner's booked Happy Hours are (#792); the same Kraken token works.
+#: Where the owner's booked Happy Hours live; the same Kraken token works.
 BACKEND_GRAPHQL_URL = "https://api.backend.octopus.energy/v1/graphql/"
 
 #: ``SavingSessionsFlowDirection``: TURN_DOWN, TURN_UP, WEEKEND_HAPPY_HOUR.
@@ -61,7 +61,7 @@ _HAPPY_HOUR_LIVE = frozenset({"UPCOMING", "ONGOING"})
 #: live API.
 POWER_UP_SLUG = "free_electricity"
 
-#: Octopus's direction for a session, and the backend's kind for it (#772).
+#: Octopus's direction for a session mapped to this library's event kind.
 SESSION_KINDS = {"TURN_DOWN": "power_down", "TURN_UP": "power_up_points"}
 #: 800 Octopoints are £1 (octopus.energy/octoplus, read 18 Nov 2026).
 POINTS_PER_PENNY = 8
@@ -122,11 +122,11 @@ mutation Join($account: String!, $code: String!) {
 
 
 class OctopusEventsError(RuntimeError):
-    """The API refused us. Never fatal — the caller degrades to no events.
+    """The API refused the request.
 
     ``code`` is Octopus's own error code where it gave one
-    (``extensions.errorCode``, e.g. ``KT-CT-4340``), so a caller can tell a
-    refusal it expects from a fault."""
+    (``extensions.errorCode``, e.g. ``KT-CT-4340``), so a caller can tell an
+    expected refusal from an unexpected fault."""
 
     def __init__(self, message: str, *, code: str | None = None) -> None:
         super().__init__(message)
@@ -192,7 +192,7 @@ class EventsResult:
     sessions: list[Session] = field(default_factory=list)
     results: list[SessionResult] = field(default_factory=list)
     signed_up: bool = False
-    #: The codes the backend joined for the owner in this fetch.
+    #: The codes joined for the owner in this fetch.
     joined_now: list[str] = field(default_factory=list)
 
     @property
@@ -418,17 +418,9 @@ _NOT_ON_ACCOUNT = "not associated with the account"
 async def _free_electricity(
     api_key: str, token: str, account: str, mpan: str, *, client: httpx.AsyncClient
 ) -> list[CampaignEvent]:
-    """Free Electricity for this account, from the meter the backend holds, or from
-    the account's own import meter where Octopus says the one held isn't on
-    the account. Never raises: Free Electricity rows are never dropped as
-    withdrawn, so none read leaves the ones stored as they were, and it must
-    not cost the sessions and Happy Hours read after it.
-
-    example-account, from at least 7 Dec 2026: every half hour's read failed with
-    "Market supply point is not associated with the account", while the same
-    key read the account's tariff each day. Its last event stored started on
-    1 Dec, and because the failure ended the whole fetch, its Power Downs and
-    booked Happy Hours went unread too."""
+    """Free Electricity for this account using the supplied MPAN, or falling back
+    to the account's own import meter if Octopus says that MPAN is not on the
+    account. Never raises so Saving Sessions and Happy Hours still succeed."""
     try:
         return await _events_for_slug(
             token, account, mpan, POWER_UP_SLUG, "power_up", client=client

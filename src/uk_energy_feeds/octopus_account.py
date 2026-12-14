@@ -1,14 +1,12 @@
 """An Octopus account, read with the owner's API key.
 
-Settings used to ask owners for their region, tariff, rates, standing charge, MPAN
-and meter serial — all things their Octopus account already knows. One API key
-now answers every one of them:
+One API key retrieves the account metadata and tariff setup:
 
 * the Kraken GraphQL API turns the key into the account number
   (``octopus_events.fetch_account_number``), so the owner needn't find it;
 * ``GET /v1/accounts/{number}/`` (HTTP Basic, the key as the username) gives the
   supply address, each electricity meter point's MPAN and meter serials, and the
-  tariff agreements on it — import and export separately;
+  tariff agreements on it, covering import and export separately;
 * the tariff code names the product, the region letter and whether it is a
   one-rate or day/night tariff; the public product endpoints give the product's
   display name, its standing charge and, for day/night, the two rates.
@@ -42,7 +40,7 @@ _TARIFF_CODE = re.compile(r"^E-(\d)R-(.+)-([A-P])$")
 
 
 class OctopusAccountError(RuntimeError):
-    """The account could not be read — a transient or unexpected failure."""
+    """The account could not be read due to a transient or unexpected failure."""
 
 
 class OctopusAuthError(OctopusAccountError):
@@ -82,7 +80,7 @@ class MeterPoint:
     mpan: str
     serials: tuple[str, ...]
     tariff: TariffCode | None
-    #: Every agreement the account lists, oldest first (#352 item 10).
+    #: Every agreement the account lists, oldest first.
     agreements: tuple[Agreement, ...] = ()
 
     @property

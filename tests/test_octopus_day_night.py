@@ -1,8 +1,7 @@
 """An Octopus product with no half-hourly rates is priced from its day and night
-rates (#373, Track A). Since 1 Oct 2026 Intelligent Octopus Go
-(``IOG-SMB-FIX-12M-26-10-01``) publishes only those two, with its cheap hours
-in its description; an owner on it connected, the backend found no prices, and no plan
-was ever made. The answers below are the shapes Octopus gave on 13 Oct 2026."""
+rates. Some tariffs (such as ``IOG-SMB-FIX-12M-26-10-01``) publish only those
+two, with cheap hours stated in the product description. The payloads below
+match real Octopus API responses."""
 
 from __future__ import annotations
 

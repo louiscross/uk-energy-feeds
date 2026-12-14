@@ -1,6 +1,5 @@
-"""Met Office storm warnings (#775, 0130, ingest.storms): read once for the
-UK every three hours, matched to each house's warning region, and filled for
-by the plan as a planned cut is."""
+"""Met Office storm warnings: read once for the UK every three hours and
+matched to each house's warning region."""
 
 from __future__ import annotations
 
