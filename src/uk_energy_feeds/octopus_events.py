@@ -411,6 +411,59 @@ async def _events_for_slug(
     return parse_events(data, kind)
 
 
+#: Octopus's answer when the supply point asked about is not on the account.
+_NOT_ON_ACCOUNT = "not associated with the account"
+
+
+async def _free_electricity(
+    api_key: str, token: str, account: str, mpan: str, *, client: httpx.AsyncClient
+) -> list[CampaignEvent]:
+    """Free Electricity for this account, from the meter the backend holds, or from
+    the account's own import meter where Octopus says the one held isn't on
+    the account. Never raises: Free Electricity rows are never dropped as
+    withdrawn, so none read leaves the ones stored as they were, and it must
+    not cost the sessions and Happy Hours read after it.
+
+    example-account, from at least 7 Dec 2026: every half hour's read failed with
+    "Market supply point is not associated with the account", while the same
+    key read the account's tariff each day. Its last event stored started on
+    1 Dec, and because the failure ended the whole fetch, its Power Downs and
+    booked Happy Hours went unread too."""
+    try:
+        return await _events_for_slug(
+            token, account, mpan, POWER_UP_SLUG, "power_up", client=client
+        )
+    except Exception as exc:
+        if _NOT_ON_ACCOUNT not in str(exc):
+            log.warning("octopus free electricity fetch failed", exc_info=True)
+            return []
+    # Imported here: octopus_account reads its account number through this module.
+    from solarclub.ingest.octopus_account import fetch_account
+
+    try:
+        point = (await fetch_account(api_key, account, client=client)).supply.import_point
+        own = point.mpan if point is not None else None
+        if own is None or own == mpan:
+            log.warning(
+                "octopus free electricity: the meter ending %s is not on account %s, and the "
+                "account has no other import meter",
+                mpan[-4:],
+                account,
+            )
+            return []
+        log.warning(
+            "octopus free electricity: the meter ending %s is not on account %s; read with "
+            "the account's import meter, ending %s",
+            mpan[-4:],
+            account,
+            own[-4:],
+        )
+        return await _events_for_slug(token, account, own, POWER_UP_SLUG, "power_up", client=client)
+    except Exception:
+        log.warning("octopus free electricity fetch failed on the account's meter", exc_info=True)
+        return []
+
+
 async def fetch_events(
     api_key: str,
     mpan: str,
@@ -439,9 +492,7 @@ async def fetch_events(
         token = await obtain_token(api_key, client=client)
         account = account_number or await fetch_account_number(token, client=client)
 
-        events = await _events_for_slug(
-            token, account, mpan, POWER_UP_SLUG, "power_up", client=client
-        )
+        events = await _free_electricity(api_key, token, account, mpan, client=client)
 
         # A sessions outage must not cost the Free Electricity above, and must
         # not read as "none" (``sessions_read``).
