@@ -1,79 +1,61 @@
-"""Planned power cuts, from each house's network operator (#382, 0092, 0130).
+"""Planned power cuts from UK distribution network operators (DNOs).
 
-Louis, 12 Oct 2026: "for storms and planned cuts, can you not find this from
-your provider like Octopus or ScotEnergy, they send letters". The letter is the
-network operator's (the DNO's), not the supplier's: the house's region letter
-(``systems.octopus_region``, from its postcode, ``ingest.geo``) names its DNO.
+Each house's Grid Supply Point region letter (from ``uk_energy_feeds.geo``)
+identifies its DNO:
 
-What each publishes (checked 12 Oct 2026, and again 24 Nov 2026 when Louis's
-own letter came from SP Electricity North West, which the backend didn't read):
-
-* **National Grid Electricity Distribution** (B, E, K, L): read. Its
-  "Live Detailed Power Cuts" CSV on the Connected Data portal is open, needs no
-  key, and gives each work a ``planned`` flag, ``planned_outage_start_date`` /
-  ``planned_outage_end_date`` (UK local time, no zone written) and the full
-  postcodes it affects. Its planned works appear once under way, not ahead.
-* **UK Power Networks** (A, C, J): read. Its "Live Faults" dataset is open
-  (no key) and lists a planned cut on its day, a few hours ahead (12 Oct
-  2026: the 23:30 cut showed at 21:00, though made on 21 Sep), with
-  ``planneddate`` and ``estimatedrestorationdate`` in UK local time and the
-  postcode *sectors* it affects ("WD4 8;WD4 9"). Its National Energy Outage
-  dataset (open since) listed no planned work at all on 24 Nov 2026.
-* **SSEN** (H, P): read. Its open PowerTrack feed (``getallfaults``, CC BY 4.0)
-  lists planned work as type ``PSI``, with ``loggedAtUtc`` (the start),
-  ``estimatedRestorationTimeUtc`` and the full postcodes in ``affectedAreas``.
-  On 24 Nov 2026 at 16:16 it held that day's works, under way since 08:30.
-* **Northern Powergrid** (F, M): read. Its open "live power cuts" dataset
-  (Northern Powergrid Open Data Licence) lists planned work as
-  ``natureofoutage`` "Planned Work on System", one row per postcode group,
-  with ``loggedtime`` (the start, with its zone) and
+* **National Grid Electricity Distribution** (B, E, K, L): open "Live Detailed
+  Power Cuts" CSV on the Connected Data portal (no key), giving each work a
+  ``planned`` flag, ``planned_outage_start_date`` / ``planned_outage_end_date``
+  in UK local time, and the full postcodes affected.
+* **UK Power Networks** (A, C, J): open "Live Faults" dataset (no key), listing
+  planned cuts on the day a few hours ahead with ``planneddate``,
+  ``estimatedrestorationdate`` in UK local time, and postcode sectors.
+* **SSEN** (H, P): open PowerTrack feed (``getallfaults``, CC BY 4.0) listing
+  planned work as type ``PSI``, with ``loggedAtUtc``,
+  ``estimatedRestorationTimeUtc``, and full postcodes in ``affectedAreas``.
+* **Northern Powergrid** (F, M): open "live power cuts" dataset listing planned
+  work as ``natureofoutage`` "Planned Work on System" with ``loggedtime`` and
   ``estimatedtimetillresolution``.
-* **SP Electricity North West** (G): read once ``ENWL_API_KEY`` is set. Its
-  "Future Planned Supply Interruptions" (``psi``, CC BY 4.0, updated daily)
-  lists every planned cut days ahead, the letter's own notice, but by date
-  only and as a map outline of the area, and only to registered users. A cut
-  is kept where the house's postcode centre falls inside the outline, and
-  runs from the start of its day (``day_only``): the time is on the letter.
-* **SP Energy Networks** (D, N): its live outages need registration too. No
-  connected house is on its network yet (24 Nov 2026): not read.
+* **SP Electricity North West** (G): "Future Planned Supply Interruptions"
+  (``psi``, CC BY 4.0) read once ``ENWL_API_KEY`` is set or passed explicitly,
+  matching each postcode coordinate against the published map outline.
+* **SP Energy Networks** (D, N): not read by this library.
 
-So the open feeds show a cut on its day at best, and the plan fills the
-battery in the hours it has; SP Electricity North West's shows it days ahead.
-The owner's letter gives the time; "Battery full by a time" takes it.
-
-Lightweight (Louis, 24 Nov 2026: "make sure its lightweight and efficient"):
-each feed is one request for every house on its network, never one per house;
-only a feed with a connected house is read; the on-the-day feeds hourly (a cut
-shows hours ahead, so a daily read would miss most), SP Electricity North
-West's once a day after its update (``due``); and the database is written only
-where a house's cuts changed (``Repo.replace_notices``).
-
-Nothing here is a guess about a house: a notice is kept only where the DNO's
-own row names the house's postcode, or its own outline covers it. Pure parsing
-apart from ``fetch`` and ``refresh``.
-"""
+A notice is kept only where the operator's own row names the house's postcode
+or sector, or its map outline covers the coordinate. All parsers are pure
+functions apart from ``fetch`` and ``refresh``."""
 
 from __future__ import annotations
 
 import csv
 import io
 import logging
+import os
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from solarclub.config import get_settings
-
-if TYPE_CHECKING:
-    from solarclub.db.repo import Repo
-
 log = logging.getLogger(__name__)
+
+
+class OutageStore(Protocol):
+    """Storage interface used by ``outages.refresh`` and ``storms.refresh``."""
+
+    async def systems_for_outages(self) -> Sequence[House]: ...
+
+    async def replace_notices(
+        self, source: str, by_system: dict[uuid.UUID, list[PlannedCut]], fetched_at: datetime
+    ) -> Any: ...
+
+    async def outage_sources_read(self) -> Mapping[str, datetime]: ...
+
+    async def mark_outage_source_read(self, source: str, at: datetime) -> Any: ...
 
 #: Each region letter's network operator.
 REGION_DNO: dict[str, str] = {
@@ -156,7 +138,7 @@ class PlannedCut:
 
 
 class House(NamedTuple):
-    """A real, connected house with a postcode (``Repo.systems_for_outages``)."""
+    """A property with a postcode and region letter."""
 
     id: uuid.UUID
     postcode: str | None
@@ -187,10 +169,16 @@ def _day_start(day: date) -> datetime:
     return datetime.combine(day, time(0), tzinfo=_UK)
 
 
-def keyed(source: str) -> bool:
+def _resolve_enwl_key(enwl_api_key: str | None = None) -> str:
+    if enwl_api_key is not None:
+        return enwl_api_key.strip()
+    return os.environ.get("ENWL_API_KEY", "").strip()
+
+
+def keyed(source: str, enwl_api_key: str | None = None) -> bool:
     """Whether an operator can be read: SP Electricity North West needs its
-    key (``ENWL_API_KEY``); the open feeds always can."""
-    return source != "enwl" or bool(get_settings().enwl_api_key)
+    key (``ENWL_API_KEY`` or ``enwl_api_key``); the open feeds always can."""
+    return source != "enwl" or bool(_resolve_enwl_key(enwl_api_key))
 
 
 def due(source: str, last: datetime | None, now: datetime) -> bool:
@@ -389,7 +377,13 @@ def cuts_for(
     return out
 
 
-async def fetch(client: httpx.AsyncClient, source: str, now: datetime) -> list[PlannedCut]:
+async def fetch(
+    client: httpx.AsyncClient,
+    source: str,
+    now: datetime,
+    *,
+    enwl_api_key: str | None = None,
+) -> list[PlannedCut]:
     """Every planned cut one operator publishes now; [] for one not read."""
     if source == "nged":
         res = await client.get(NGED_CSV, timeout=30.0)
@@ -418,10 +412,13 @@ async def fetch(client: httpx.AsyncClient, source: str, now: datetime) -> list[P
         res.raise_for_status()
         return parse_npg(list(res.json() or []), now)
     if source == "enwl":
+        key = _resolve_enwl_key(enwl_api_key)
+        if not key:
+            raise ValueError("ENWL API key is required for source 'enwl'")
         # The key goes in a header, never the address, so it stays out of logs.
         res = await client.get(
             ENWL_PSI,
-            headers={"Authorization": f"Apikey {get_settings().enwl_api_key}"},
+            headers={"Authorization": f"Apikey {key}"},
             timeout=60.0,
         )
         res.raise_for_status()
@@ -429,27 +426,31 @@ async def fetch(client: httpx.AsyncClient, source: str, now: datetime) -> list[P
     return []
 
 
-async def refresh(repo: Repo, client: httpx.AsyncClient, now: datetime) -> int:
-    """Read each operator that is due (``due``) and has a connected house on
-    its network, once, and keep for each of its houses the cuts that touch it.
-    An operator that can't be read this time leaves its notices as they were;
-    one read in full is marked read (``outage_sources``), which Preferences'
-    "Watching" goes by. The database is written only where a house's cuts
-    changed (``Repo.replace_notices``). Returns the notices kept."""
+async def refresh(
+    store: OutageStore,
+    client: httpx.AsyncClient,
+    now: datetime,
+    *,
+    enwl_api_key: str | None = None,
+) -> int:
+    """Read each operator that is due (``due``) and has a house on its
+    network, once, and keep for each house the cuts that touch it.
+    An operator that can't be read this time leaves its notices unchanged.
+    Returns the total number of notices kept."""
     by_dno: dict[str, list[House]] = {}
-    for house in await repo.systems_for_outages():
+    for house in await store.systems_for_outages():
         dno = REGION_DNO.get((house.region or "").upper())
-        if dno in READ and keyed(dno):
+        if dno in READ and keyed(dno, enwl_api_key=enwl_api_key):
             by_dno.setdefault(dno, []).append(house)
     if not by_dno:
         return 0
-    last = await repo.outage_sources_read()
+    last = await store.outage_sources_read()
     kept = 0
     for dno, houses in by_dno.items():
         if not due(dno, last.get(dno), now):
             continue
         try:
-            cuts = await fetch(client, dno, now)
+            cuts = await fetch(client, dno, now, enwl_api_key=enwl_api_key)
         except (httpx.HTTPError, csv.Error, UnicodeDecodeError, ValueError, AttributeError):
             log.warning(
                 "planned cuts from %s couldn't be read; kept as they were", dno, exc_info=True
@@ -460,6 +461,6 @@ async def refresh(repo: Repo, client: httpx.AsyncClient, now: datetime) -> int:
             at = (h.lat, h.lon) if h.lat is not None and h.lon is not None else None
             mine[h.id] = cuts_for(h.postcode, cuts, at=at)
             kept += len(mine[h.id])
-        await repo.replace_notices(dno, mine, now)
-        await repo.mark_outage_source_read(dno, now)
+        await store.replace_notices(dno, mine, now)
+        await store.mark_outage_source_read(dno, now)
     return kept

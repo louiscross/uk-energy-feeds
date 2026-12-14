@@ -131,10 +131,8 @@ def in_half_hours(
     """The rates, with a flat rate cut into the window's half hours.
 
     A flat tariff (Outgoing Octopus, a variable import) is one open-ended rate
-    from the day its price was set. Kept whole, it was never read again: rates
-    are looked up by when they begin, a day either side of the window
-    (``Repo.rates_for``), and one begun months before never is. a user's
-    Outgoing Octopus, 12p since 1 Mar 2026, was priced at 0p (16 Nov 2026).
+    from the day its price was set. Kept whole, it can be missed when rates are
+    queried near the target window rather than back to the contract start date.
     A band of a day or less is kept as it is."""
     out: list[TariffRate] = []
     first = period_from.astimezone(UTC).replace(second=0, microsecond=0)

@@ -28,8 +28,8 @@ from typing import Any
 import httpx
 from dateutil import parser as dtparser
 
-from solarclub.ingest.octopus import API_ROOT, parse_unit_rates, rates_covering
-from solarclub.ingest.octopus_events import (
+from uk_energy_feeds.octopus import API_ROOT, parse_unit_rates, rates_covering
+from uk_energy_feeds.octopus_events import (
     OctopusEventsError,
     fetch_account_number,
     obtain_token,

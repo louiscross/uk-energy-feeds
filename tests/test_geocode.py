@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from solarclub.ingest.geocode import USER_AGENT, is_house_match, locate_house
+from uk_energy_feeds.geocode import USER_AGENT, is_house_match, locate_house
 
 # Nominatim jsonv2 shape, captured live for a public address, 11 Sep 2026.
 DOWNING = {

@@ -1,49 +1,27 @@
-"""Met Office severe weather warnings for each house's area (#775, 0130).
+"""Met Office severe weather warnings for UK postcode areas.
 
-The plan fills the battery before a warning that can bring the power down, as
-it does before a planned cut (``ingest.outages``), where power cut backup
-isn't off (``Repo.upcoming_cuts``).
-
-The feed, checked 24 Nov 2026: the Met Office's warnings RSS for the whole UK
-(``WARNINGS``), one item per warning and region it affects. Its title says the
-colour, the weather and the region ("Yellow warning of wind affecting North
-West England"), its description the areas and when ("... valid from 0600 Wed
-26 Nov to 2100 Wed 26 Nov", UK local time, no year), and its link the
-warning's id. The Met Office's terms for its RSS feeds (weather.metoffice.gov.uk
-/guides/rss, metoffice.gov.uk/policies/tandc, read 24 Nov 2026): free "for
-any purpose", with attribution to the Met Office, a working link to its page,
-and the content as provided. So the app shows the title word for word, links
-it, and names the Met Office.
-
-Lightweight on purpose (Louis, 24 Nov 2026: "make sure its lightweight and
-efficient"): one request for the whole UK every three hours (``EVERY``), not
-one per house or region. A house's warning region comes from its postcode
-(postcodes.io, as ``ingest.geo``), asked only while a warning that fills is
-out, and once per postcode for the life of the process.
-
-Which warnings fill the battery (the backend's choice, 24 Nov 2026): wind, snow, ice,
-thunderstorms and lightning at any colour, whose warnings name power cuts as a
-likely impact; rain at amber or red. Not fog or heat.
+Reads the UK warnings RSS feed (``WARNINGS``) once every three hours
+(``EVERY``) rather than once per house, maps house postcodes to Met Office
+warning regions via postcodes.io, and returns power-cut-relevant warnings
+(wind, snow, ice, thunderstorms, lightning, and amber or red rain).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from solarclub.ingest import outages
-from solarclub.ingest.outages import House, PlannedCut
-
-if TYPE_CHECKING:
-    from solarclub.db.repo import Repo
+from uk_energy_feeds import outages
+from uk_energy_feeds.outages import House, OutageStore, PlannedCut
 
 log = logging.getLogger(__name__)
 
@@ -258,15 +236,15 @@ def warnings_for(region: str | None, warnings: Sequence[Warning]) -> list[Planne
     return [w.notice for w in warnings if w.region == region and fills(w.colour, w.weather)]
 
 
-async def refresh(repo: Repo, client: httpx.AsyncClient, now: datetime) -> int:
-    """Read the UK's warnings once, when due, and keep for every real house
-    the ones for its region that fill the battery. A feed that can't be read
-    leaves the notices as they were; a house whose region can't be found this
-    time keeps its own. Returns the notices kept."""
-    last = (await repo.outage_sources_read()).get(SOURCE)
+async def refresh(store: OutageStore, client: httpx.AsyncClient, now: datetime) -> int:
+    """Read the UK's warnings once, when due, and keep for every house
+    the ones for its region that fill the criteria. A feed that can't be read
+    leaves the notices unchanged; a house whose region can't be found keeps
+    its existing state. Returns the notices kept."""
+    last = (await store.outage_sources_read()).get(SOURCE)
     if last is not None and now - last < EVERY - timedelta(minutes=10):
         return 0
-    houses: list[House] = [h for h in await repo.systems_for_outages() if h.postcode]
+    houses: list[House] = [h for h in await store.systems_for_outages() if h.postcode]
     if not houses:
         return 0
     try:
@@ -284,12 +262,12 @@ async def refresh(repo: Repo, client: httpx.AsyncClient, now: datetime) -> int:
         except (httpx.HTTPError, ValueError):
             log.warning("postcode regions couldn't be read; storm notices kept", exc_info=True)
             return 0
-    mine: dict[Any, list[PlannedCut]] = {}
+    mine: dict[uuid.UUID, list[PlannedCut]] = {}
     for h in houses:
         code = outages.squash(h.postcode or "")
         if live and code not in known:
             continue
         mine[h.id] = warnings_for(known.get(code), live) if live else []
-    await repo.replace_notices(SOURCE, mine, now)
-    await repo.mark_outage_source_read(SOURCE, now)
+    await store.replace_notices(SOURCE, mine, now)
+    await store.mark_outage_source_read(SOURCE, now)
     return sum(len(v) for v in mine.values())

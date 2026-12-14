@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from solarclub.ingest.geo import PostcodeError, lookup_postcode, normalise
+from uk_energy_feeds.geo import PostcodeError, lookup_postcode, normalise
 
 
 def _client(routes: dict[str, httpx.Response]) -> httpx.AsyncClient:

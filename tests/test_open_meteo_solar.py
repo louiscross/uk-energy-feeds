@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from solarclub.ingest.open_meteo_solar import (
+from uk_energy_feeds.open_meteo_solar import (
     PERFORMANCE_RATIO,
     OpenMeteoSolarError,
     SolarArray,

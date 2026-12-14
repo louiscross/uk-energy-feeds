@@ -41,7 +41,7 @@ from typing import Any
 import httpx
 from dateutil import parser as dtparser
 
-from solarclub.ingest.octopus_events import (
+from uk_energy_feeds.octopus_events import (
     OctopusEventsError,
     _post,
     fetch_account_number,

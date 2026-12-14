@@ -40,7 +40,7 @@ from typing import Any
 
 import httpx
 
-from solarclub.ingest.geo import coarse
+from uk_energy_feeds.geo import coarse
 
 API = "https://ensemble-api.open-meteo.com/v1/ensemble"
 MODEL = "ecmwf_ifs025"

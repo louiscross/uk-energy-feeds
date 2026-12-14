@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from solarclub.ingest.geo import coarse
+from uk_energy_feeds.geo import coarse
 
 API_URL = "https://api.open-meteo.com/v1/forecast"
 

@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from solarclub.ingest.octopus import (
+from uk_energy_feeds.octopus import (
     TariffRate,
     day_night_slots,
     fetch_agile_rates,

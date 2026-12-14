@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 #: The policy requires identifying the application. The app's public address,
 #: not anyone's email.
-USER_AGENT = "solarclub/1.0 (+https://example.com)"
+USER_AGENT = "uk-energy-feeds/0.1 (+https://github.com/louiscross/uk-energy-feeds)"
 _TIMEOUT_S = 15.0
 
 #: OSM result types that are a single building or address point, not a street,

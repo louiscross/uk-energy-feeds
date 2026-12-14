@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from solarclub.ingest.octopus import TariffRate, fetch_agile_rates, in_half_hours
+from uk_energy_feeds.octopus import TariffRate, fetch_agile_rates, in_half_hours
 
 FOREVER = datetime(9999, 12, 31, tzinfo=UTC)
 NOW = datetime(2026, 11, 16, 18, 47, tzinfo=UTC)

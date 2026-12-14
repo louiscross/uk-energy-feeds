@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from solarclub.ingest import outages, storms
+from uk_energy_feeds import outages, storms
 
 NOW = datetime(2026, 11, 24, 16, 30, tzinfo=UTC)
 

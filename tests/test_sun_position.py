@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from solarclub import sun_position
+from uk_energy_feeds import sun_position
 
 LONDON = (51.5, -0.1)
 

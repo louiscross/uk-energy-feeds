@@ -438,7 +438,7 @@ async def _free_electricity(
             log.warning("octopus free electricity fetch failed", exc_info=True)
             return []
     # Imported here: octopus_account reads its account number through this module.
-    from solarclub.ingest.octopus_account import fetch_account
+    from uk_energy_feeds.octopus_account import fetch_account
 
     try:
         point = (await fetch_account(api_key, account, client=client)).supply.import_point
