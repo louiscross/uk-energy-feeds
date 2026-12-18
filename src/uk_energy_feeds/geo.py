@@ -1,5 +1,5 @@
-"""A UK postcode to what the product needs from it: where the house is, and which
-Octopus region its prices come from.
+"""Resolve a UK postcode to centroid coordinates and its Octopus Grid Supply
+Point region.
 
 Owners know their postcode; nobody knows their latitude. Two free, keyless,
 public sources, both documented and both checked 10 Sep 2026:

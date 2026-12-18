@@ -1,8 +1,8 @@
 """Solar generation forecast from Open-Meteo's ECMWF ensemble.
 
-The default forecast for every real system without a Solcast key (``BUILD.md``
-step 6). Replaces Forecast.Solar, whose free tier stopped short of the 48-hour
-plan and whose P10/P90 band was a heuristic.
+Computes hourly PV generation forecasts across a 51-member ensemble without
+requiring an API key, giving empirical P10, P50, and P90 spread across the
+full 48-hour horizon.
 
 What it is:
 
